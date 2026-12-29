@@ -22,6 +22,8 @@ Open the Spotify menu, choose Load Playlist, and paste a public playlist link. L
 
 Ready to run builds for Mac (.dmg), Windows (.zip) and Linux (.AppImage) are on the latest release page: https://github.com/JustinOros/yt-tray/releases/tag/latest. They are rebuilt automatically on every push to main. No Python needed. On first launch the app downloads yt-dlp and Deno into its settings folder and keeps yt-dlp up to date. Turn on Start at login in the tray menu to launch it automatically. On GNOME the AppIndicator extension is still needed to show tray icons.
 
+The packaged app has a Check for Updates item in the tray menu. It compares your build to the latest release, downloads the build for your system, replaces the installed app and restarts it.
+
 ## Discord presence
 
 Friends see what you are playing, like a Spotify status, with the song title, a progress bar, the thumbnail and a Listen on YouTube button. It clears when you pause.

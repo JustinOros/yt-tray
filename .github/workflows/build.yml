@@ -18,6 +18,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - name: Stamp
+        shell: bash
+        run: echo "$GITHUB_SHA" > packaging/build_id.txt
       - name: System packages
         run: |
           sudo apt-get update
@@ -50,6 +53,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Stamp
+        shell: bash
+        run: echo "$GITHUB_SHA" > packaging/build_id.txt
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -91,6 +97,9 @@ jobs:
       APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
     steps:
       - uses: actions/checkout@v7
+      - name: Stamp
+        shell: bash
+        run: echo "$GITHUB_SHA" > packaging/build_id.txt
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -181,5 +190,5 @@ jobs:
             gh release create "$TAG" artifacts/* --repo "$GITHUB_REPOSITORY" --title "yt-tray $TAG" --notes "Release $TAG"
           else
             gh release delete latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
-            gh release create latest artifacts/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "yt-tray latest build" --notes "Automatic build of the latest commit on main: $MESSAGE"
+            gh release create latest artifacts/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "yt-tray latest build" --notes "commit: $GITHUB_SHA"$'\n\n'"Automatic build of the latest commit on main: $MESSAGE"
           fi

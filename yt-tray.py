@@ -160,6 +160,188 @@ def download_file(url, dest):
         os.chmod(dest, 0o755)
 
 
+REPO = "JustinOros/yt-tray"
+UPDATE_API = f"https://api.github.com/repos/{REPO}/releases/tags/latest"
+
+MAC_UPDATER = """#!/bin/bash
+PID="$1"
+DMG="$2"
+APP="$3"
+for i in $(seq 1 120); do
+  kill -0 "$PID" 2>/dev/null || break
+  sleep 0.5
+done
+if kill -0 "$PID" 2>/dev/null; then
+  kill "$PID" 2>/dev/null
+  sleep 2
+fi
+MNT="$(mktemp -d /tmp/yt-tray-mnt.XXXXXX)"
+if hdiutil attach "$DMG" -nobrowse -readonly -noverify -mountpoint "$MNT"; then
+  SRC="$MNT/yt-tray.app"
+  if [ -d "$SRC" ]; then
+    rm -rf "$APP.new" "$APP.old"
+    if ditto "$SRC" "$APP.new"; then
+      if mv "$APP" "$APP.old"; then
+        if mv "$APP.new" "$APP"; then
+          rm -rf "$APP.old"
+        else
+          mv "$APP.old" "$APP"
+        fi
+      fi
+    fi
+    rm -rf "$APP.new"
+  fi
+  hdiutil detach "$MNT" -force
+fi
+rm -f "$DMG"
+open "$APP"
+"""
+
+LINUX_UPDATER = """#!/bin/bash
+PID="$1"
+NEW="$2"
+TARGET="$3"
+for i in $(seq 1 120); do
+  kill -0 "$PID" 2>/dev/null || break
+  sleep 0.5
+done
+if kill -0 "$PID" 2>/dev/null; then
+  kill "$PID" 2>/dev/null
+  sleep 2
+fi
+if cp "$NEW" "$TARGET.new" && chmod +x "$TARGET.new" && mv -f "$TARGET.new" "$TARGET"; then
+  rm -f "$NEW"
+fi
+rm -f "$TARGET.new"
+nohup "$TARGET" >/dev/null 2>&1 &
+"""
+
+WINDOWS_UPDATER = """param($ProcId, $Zip, $Dest, $Exe)
+try { Wait-Process -Id $ProcId -Timeout 60 -ErrorAction SilentlyContinue } catch {}
+Start-Sleep -Seconds 1
+$tmp = Join-Path $env:TEMP ("yt-tray-update-" + [guid]::NewGuid().ToString("N"))
+try {
+  Expand-Archive -Path $Zip -DestinationPath $tmp -Force
+  $src = Join-Path $tmp "yt-tray"
+  if (Test-Path $src) {
+    robocopy $src $Dest /E /R:10 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+  }
+} catch { Write-Output $_ }
+Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+Remove-Item -Force $Zip -ErrorAction SilentlyContinue
+Start-Process -FilePath $Exe
+"""
+
+
+def build_id():
+    try:
+        return (bundle_dir() / "build_id.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def update_dir():
+    path = config_dir() / "update"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def update_supported():
+    import platform
+
+    machine = platform.machine().lower()
+    if sys.platform == "darwin":
+        return machine in ("arm64", "aarch64")
+    return machine in ("x86_64", "amd64")
+
+
+def fetch_latest_release():
+    req = urllib.request.Request(
+        UPDATE_API,
+        headers={"User-Agent": APP, "Accept": "application/vnd.github+json"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    commit = ""
+    match = re.search(r"commit: ([0-9a-f]{40})", data.get("body") or "")
+    if match:
+        commit = match.group(1)
+    elif re.fullmatch(r"[0-9a-f]{40}", str(data.get("target_commitish") or "")):
+        commit = data["target_commitish"]
+    suffix = {"darwin": ".dmg", "win32": ".zip"}.get(sys.platform, ".AppImage")
+    asset = None
+    if update_supported():
+        for item in data.get("assets", []):
+            if str(item.get("name", "")).endswith(suffix):
+                asset = item
+                break
+    return commit, asset
+
+
+def download_update(asset):
+    dest = update_dir() / asset["name"]
+    download_file(asset["browser_download_url"], dest)
+    size = dest.stat().st_size
+    expected = int(asset.get("size") or 0)
+    if size < 1_000_000 or (expected and size != expected):
+        raise RuntimeError("download incomplete")
+    if sys.platform == "win32":
+        import zipfile
+
+        if not zipfile.is_zipfile(dest):
+            raise RuntimeError("download is not a zip")
+    return dest
+
+
+def launch_updater(package):
+    folder = update_dir()
+    pid = str(os.getpid())
+    if sys.platform == "darwin":
+        app = Path(sys.executable).resolve().parents[2]
+        if app.suffix != ".app":
+            return False
+        script = folder / "update.sh"
+        script.write_text(MAC_UPDATER, encoding="utf-8")
+        args = ["/bin/bash", str(script), pid, str(package), str(app)]
+        extra = {"start_new_session": True}
+    elif sys.platform == "win32":
+        script = folder / "update.ps1"
+        script.write_text(WINDOWS_UPDATER, encoding="utf-8")
+        exe = Path(sys.executable).resolve()
+        args = [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+            str(script),
+            pid,
+            str(package),
+            str(exe.parent),
+            str(exe),
+        ]
+        extra = {"creationflags": 0x08000208}
+    else:
+        target = os.environ.get("APPIMAGE")
+        if not target:
+            return False
+        script = folder / "update.sh"
+        script.write_text(LINUX_UPDATER, encoding="utf-8")
+        args = ["/bin/bash", str(script), pid, str(package), target]
+        extra = {"start_new_session": True}
+    with open(folder / "update.log", "ab") as out:
+        subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=out,
+            **extra,
+        )
+    return True
+
+
 def ensure_tools():
     arch = machine_arch()
     ytdlp = tool_path("yt-dlp")
@@ -2829,6 +3011,11 @@ class App:
                 ),
             ),
             ps.Menu.SEPARATOR,
+            ps.MenuItem(
+                lambda item: self.update_label(),
+                self.on_update,
+                visible=FROZEN,
+            ),
             ps.MenuItem("Quit", self.on_quit),
         )
 
@@ -3167,6 +3354,61 @@ class App:
 
     def on_shuffle(self, icon=None, item=None):
         self.ctl.set_shuffle(not self.ctl.shuffle)
+
+    def update_label(self):
+        return {
+            "checking": "Checking for Updates...",
+            "downloading": "Downloading Update...",
+            "uptodate": "Up to Date",
+            "failed": "Update Failed, Try Again",
+            "nobuild": "No Build for This Computer",
+        }.get(getattr(self, "upd_state", ""), "Check for Updates")
+
+    def set_update_state(self, state, reset=0):
+        self.upd_state = state
+        self.refresh()
+        if reset:
+            timer = threading.Timer(reset, self.clear_update_state, args=(state,))
+            timer.daemon = True
+            timer.start()
+
+    def clear_update_state(self, state):
+        if getattr(self, "upd_state", "") == state:
+            self.upd_state = ""
+            self.refresh()
+
+    def on_update(self, icon=None, item=None):
+        if getattr(self, "upd_state", "") in ("checking", "downloading"):
+            return
+        threading.Thread(target=self.run_update, daemon=True).start()
+
+    def run_update(self):
+        self.set_update_state("checking")
+        try:
+            commit, asset = fetch_latest_release()
+        except Exception:
+            log.exception("update check failed")
+            self.set_update_state("failed", 8)
+            return
+        if asset is None:
+            self.set_update_state("nobuild", 8)
+            return
+        if not commit:
+            self.set_update_state("failed", 8)
+            return
+        if commit == build_id():
+            self.set_update_state("uptodate", 8)
+            return
+        self.set_update_state("downloading")
+        try:
+            package = download_update(asset)
+            if not launch_updater(package):
+                raise RuntimeError("updater not started")
+        except Exception:
+            log.exception("update failed")
+            self.set_update_state("failed", 8)
+            return
+        self.on_quit()
 
     def on_quit(self, icon=None, item=None):
         self.discord.stop()
