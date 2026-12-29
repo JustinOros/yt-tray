@@ -8,7 +8,7 @@ yt-dlp resolves the raw audio stream and mpv plays it, so no ad is ever requeste
 
 - Tray icon toggles Play/Pause on left-click (middle-click on GNOME), and the icon shows the state (grey idle, blue loading, green playing, amber paused)
 - First Play with nothing queued opens a small search box
-- Right-click menu: Play/Pause, Search, Next, Previous, Now Playing (current title), Shuffle toggle, Discord presence, Quit
+- Right-click menu: Play/Pause, Search, Next, Previous, Now Playing (current title), Shuffle toggle, Discord, Quit
 - Search finds a YouTube playlist from your text and starts playing it, shuffled or in order
 - Recovers on its own from stalls, errors and expired stream URLs by re-resolving and resuming at the same position
 - Remembers the last playlist, track and position between launches
@@ -28,9 +28,9 @@ Friends see what you are playing, like a Spotify status, with the song title, a 
 
 1. Open https://discord.com/developers/applications and choose New Application. The name you give it is what friends see after "Listening to", for example yt-tray.
 2. Copy the Application ID from the General Information page.
-3. Run `python3 yt-tray.py --discord-id YOUR_APPLICATION_ID` and then `python3 yt-tray.py --restart`, or turn on Discord presence in the tray menu and paste the ID when asked.
+3. Run `python3 yt-tray.py --discord-id YOUR_APPLICATION_ID` and then `python3 yt-tray.py --restart`, or use the Discord menu in the tray: Developer Portal opens the page above, Set Application ID saves the ID, and Presence On turns it on.
 
-The Discord desktop app must be running on the same computer, and Settings, Activity Privacy, Share your detected activity must be on. Turn it off any time from the same menu item.
+The Discord desktop app must be running on the same computer, and Settings, Activity Privacy, Share your detected activity must be on. Turn it off any time with Discord, Presence Off.
 
 ## Quick start
 

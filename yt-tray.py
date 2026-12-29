@@ -1405,6 +1405,8 @@ def dialog_main(initial, prompt="Search YouTube playlists:", button="Play", out=
     sys.stdout.flush()
 
 
+DISCORD_PORTAL = "https://discord.com/developers/applications"
+
 POPUP_POSITIONS = (
     ("auto", "Auto"),
     ("top-right", "Top Right"),
@@ -2543,6 +2545,7 @@ class DiscordPresence:
         self.track = None
         self.status = "idle"
         self.rpc = None
+        self.rpc_id = ""
         self.pushed = None
         self.failed_at = 0.0
         self.wake = threading.Event()
@@ -2604,6 +2607,9 @@ class DiscordPresence:
         if not want:
             self.drop()
             return
+        if self.rpc is not None and self.rpc_id != client_id:
+            self.drop()
+            self.failed_at = 0.0
         track = self.track
         key = (track["id"], track["title"])
         if self.rpc is not None and self.pushed == key:
@@ -2621,6 +2627,7 @@ class DiscordPresence:
                 self.failed_at = time.time()
                 return
             self.rpc = rpc
+            self.rpc_id = client_id
         title = (track["title"] or APP).strip()
         if len(title) < 2:
             title = title + " "
@@ -2782,9 +2789,24 @@ class App:
                 checked=lambda item: service_installed(),
             ),
             ps.MenuItem(
-                "Discord presence",
-                self.on_discord,
-                checked=lambda item: bool(self.store.data.get("discord")),
+                "Discord",
+                ps.Menu(
+                    ps.MenuItem("Developer Portal", self.on_discord_portal),
+                    ps.MenuItem("Set Application ID", self.on_discord_id),
+                    ps.Menu.SEPARATOR,
+                    ps.MenuItem(
+                        "Presence On",
+                        self.make_discord_action(True),
+                        checked=lambda item: bool(self.store.data.get("discord")),
+                        radio=True,
+                    ),
+                    ps.MenuItem(
+                        "Presence Off",
+                        self.make_discord_action(False),
+                        checked=lambda item: not self.store.data.get("discord"),
+                        radio=True,
+                    ),
+                ),
             ),
             ps.MenuItem(
                 "Always show icon",
@@ -2908,35 +2930,51 @@ class App:
             log.exception("start at login change failed")
         self.refresh()
 
-    def on_discord(self, icon=None, item=None):
-        threading.Thread(target=self.toggle_discord, daemon=True).start()
+    def on_discord_portal(self, icon=None, item=None):
+        import webbrowser
 
-    def toggle_discord(self):
+        threading.Thread(
+            target=webbrowser.open, args=(DISCORD_PORTAL,), daemon=True
+        ).start()
+
+    def on_discord_id(self, icon=None, item=None):
+        threading.Thread(target=self.ask_discord_id, daemon=True).start()
+
+    def ask_discord_id(self):
         data = self.store.data
-        if data.get("discord"):
-            data["discord"] = False
-            self.store.save()
-            self.discord.poke()
-            self.refresh()
-            return
-        if not re.fullmatch(r"\d{17,20}", str(data.get("discord_id") or "")):
-            if not self.dialog_lock.acquire(blocking=False):
+        if not self.dialog_lock.acquire(blocking=False):
+            return False
+        try:
+            text = ask_query(
+                data.get("discord_id") or "",
+                "Discord application ID (create an app at discord.com/developers/applications):",
+                "Save",
+                DISCORD_PORTAL,
+            )
+        finally:
+            self.dialog_lock.release()
+        text = (text or "").strip()
+        if not re.fullmatch(r"\d{17,20}", text):
+            log.info("discord application ID not saved")
+            return False
+        data["discord_id"] = text
+        self.store.save()
+        self.discord.poke()
+        self.refresh()
+        return True
+
+    def make_discord_action(self, on):
+        def action(icon=None, item=None):
+            threading.Thread(target=self.set_discord, args=(on,), daemon=True).start()
+
+        return action
+
+    def set_discord(self, on):
+        data = self.store.data
+        if on and not re.fullmatch(r"\d{17,20}", str(data.get("discord_id") or "")):
+            if not self.ask_discord_id():
                 return
-            try:
-                text = ask_query(
-                    data.get("discord_id") or "",
-                    "Discord application ID (create an app at discord.com/developers/applications):",
-                    "Save",
-                    "https://discord.com/developers/applications",
-                )
-            finally:
-                self.dialog_lock.release()
-            text = (text or "").strip()
-            if not re.fullmatch(r"\d{17,20}", text):
-                log.info("discord application ID not saved")
-                return
-            data["discord_id"] = text
-        data["discord"] = True
+        data["discord"] = bool(on)
         self.store.save()
         self.discord.poke()
         self.refresh()
