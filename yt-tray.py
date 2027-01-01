@@ -68,6 +68,7 @@ DEFAULT_STATE = {
     "notifications": True,
     "popup_pos": "auto",
     "update_notified": "",
+    "history": [],
     "pin_icon": True,
     "cookies_browser": "",
     "discord": False,
@@ -3052,6 +3053,7 @@ class App:
                 default=True,
             ),
             ps.MenuItem("Search...", self.on_search),
+            ps.MenuItem("History", ps.Menu(self.history_items)),
             ps.MenuItem("Spotify", ps.Menu(self.spotify_items)),
             ps.MenuItem("Next", self.on_next),
             ps.MenuItem("Previous", self.on_previous),
@@ -3144,6 +3146,40 @@ class App:
             ),
             ps.MenuItem("Quit", self.on_quit),
         )
+
+    def history_items(self):
+        ps = self.pystray
+        items = [q for q in (self.store.data.get("history") or []) if isinstance(q, str)]
+        if not items:
+            yield ps.MenuItem("No searches yet", lambda icon, item: None, enabled=False)
+            return
+        for query in items[:10]:
+            yield ps.MenuItem(self.menu_label(query), self.make_history_play(query))
+        yield ps.Menu.SEPARATOR
+        yield ps.MenuItem("Clear History", self.on_clear_history)
+
+    def make_history_play(self, query):
+        def action(icon=None, item=None):
+            self.remember_search(query)
+            threading.Thread(target=self.ctl.search_and_play, args=(query,), daemon=True).start()
+
+        return action
+
+    def remember_search(self, query):
+        query = (query or "").strip()
+        if not query or query.startswith("spotify:"):
+            return
+        history = [q for q in (self.store.data.get("history") or []) if isinstance(q, str)]
+        history = [q for q in history if q.lower() != query.lower()]
+        history.insert(0, query)
+        self.store.data["history"] = history[:10]
+        self.store.save()
+        self.refresh()
+
+    def on_clear_history(self, icon=None, item=None):
+        self.store.data["history"] = []
+        self.store.save()
+        self.refresh()
 
     def spotify_items(self):
         ps = self.pystray
@@ -3518,6 +3554,7 @@ class App:
         finally:
             self.dialog_lock.release()
         if query:
+            self.remember_search(query)
             self.ctl.search_and_play(query)
 
     def on_toggle(self, icon=None, item=None):

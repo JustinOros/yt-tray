@@ -10,6 +10,7 @@ yt-dlp resolves the raw audio stream and mpv plays it, so no ad is ever requeste
 - First Play with nothing queued opens a small search box
 - Right-click menu: Play/Pause, Search, Next, Previous, Now Playing (current title), Shuffle toggle, Discord, Quit
 - Search finds a YouTube playlist from your text and starts playing it, shuffled or in order
+- History lists your 10 most recent searches, click one to search and play it again
 - Recovers on its own from stalls, errors and expired stream URLs by re-resolving and resuming at the same position
 - Remembers the last playlist, track and position between launches
 - Updates yt-dlp automatically (at most once a day, and immediately after repeated failures)
