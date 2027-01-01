@@ -11,3 +11,4 @@ packaging/icon.ico
 packaging/icon.icns
 *.spec.bak
 packaging/build_id.txt
+packaging/build_number.txt

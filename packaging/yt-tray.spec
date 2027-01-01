@@ -35,7 +35,7 @@ a = Analysis(
     [str(root / "yt-tray.py")],
     pathex=[str(root)],
     binaries=binaries,
-    datas=[(str(pkg / "build_id.txt"), ".")] if (pkg / "build_id.txt").exists() else [],
+    datas=[(str(pkg / name), ".") for name in ("build_id.txt", "build_number.txt") if (pkg / name).exists()],
     hiddenimports=hidden,
     excludes=excluded,
 )

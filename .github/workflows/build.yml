@@ -20,7 +20,9 @@ jobs:
       - uses: actions/checkout@v7
       - name: Stamp
         shell: bash
-        run: echo "$GITHUB_SHA" > packaging/build_id.txt
+        run: |
+          echo "$GITHUB_SHA" > packaging/build_id.txt
+          echo "$GITHUB_RUN_NUMBER" > packaging/build_number.txt
       - name: System packages
         run: |
           sudo apt-get update
@@ -55,7 +57,9 @@ jobs:
       - uses: actions/checkout@v7
       - name: Stamp
         shell: bash
-        run: echo "$GITHUB_SHA" > packaging/build_id.txt
+        run: |
+          echo "$GITHUB_SHA" > packaging/build_id.txt
+          echo "$GITHUB_RUN_NUMBER" > packaging/build_number.txt
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -99,7 +103,9 @@ jobs:
       - uses: actions/checkout@v7
       - name: Stamp
         shell: bash
-        run: echo "$GITHUB_SHA" > packaging/build_id.txt
+        run: |
+          echo "$GITHUB_SHA" > packaging/build_id.txt
+          echo "$GITHUB_RUN_NUMBER" > packaging/build_number.txt
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -190,5 +196,5 @@ jobs:
             gh release create "$TAG" artifacts/* --repo "$GITHUB_REPOSITORY" --title "yt-tray $TAG" --notes "Release $TAG"
           else
             gh release delete latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
-            gh release create latest artifacts/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "yt-tray latest build" --notes "commit: $GITHUB_SHA"$'\n\n'"Automatic build of the latest commit on main: $MESSAGE"
+            gh release create latest artifacts/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "yt-tray latest build" --notes "commit: $GITHUB_SHA"$'\n'"build: $GITHUB_RUN_NUMBER"$'\n\n'"Automatic build of the latest commit on main: $MESSAGE"
           fi

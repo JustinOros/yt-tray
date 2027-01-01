@@ -67,6 +67,7 @@ DEFAULT_STATE = {
     "theme": "auto",
     "notifications": True,
     "popup_pos": "auto",
+    "update_notified": "",
     "pin_icon": True,
     "cookies_browser": "",
     "discord": False,
@@ -233,6 +234,19 @@ Start-Process -FilePath $Exe
 """
 
 
+def build_number():
+    try:
+        return (bundle_dir() / "build_number.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def version_label(number, commit=""):
+    if number:
+        return f"v1.0.{number}"
+    return commit[:7] if commit else VERSION
+
+
 def build_id():
     try:
         return (bundle_dir() / "build_id.txt").read_text(encoding="utf-8").strip()
@@ -263,11 +277,14 @@ def fetch_latest_release():
     with urllib.request.urlopen(req, timeout=20) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     commit = ""
-    match = re.search(r"commit: ([0-9a-f]{40})", data.get("body") or "")
+    body = data.get("body") or ""
+    match = re.search(r"commit: ([0-9a-f]{40})", body)
     if match:
         commit = match.group(1)
     elif re.fullmatch(r"[0-9a-f]{40}", str(data.get("target_commitish") or "")):
         commit = data["target_commitish"]
+    number = re.search(r"build: (\d+)", body)
+    version = version_label(number.group(1) if number else "", commit)
     suffix = {"darwin": ".dmg", "win32": ".zip"}.get(sys.platform, ".AppImage")
     asset = None
     if update_supported():
@@ -275,7 +292,7 @@ def fetch_latest_release():
             if str(item.get("name", "")).endswith(suffix):
                 asset = item
                 break
-    return commit, asset
+    return commit, asset, version
 
 
 def download_update(asset):
@@ -1665,7 +1682,7 @@ def popup_corner(position, work=None, screen=None):
     return vert, horz
 
 
-def popup_main_mac(title, thumb_url, seconds, position="auto"):
+def popup_main_mac(title, thumb_url, seconds, position="auto", caption_text="Now playing", action=""):
     import AppKit
     import Foundation
     import objc
@@ -1678,14 +1695,18 @@ def popup_main_mac(title, thumb_url, seconds, position="auto"):
         def closePopup_(self, sender):
             app.terminate_(None)
 
+        def actionPopup_(self, sender):
+            os._exit(POPUP_ACTION_CODE)
+
     closer = Closer.alloc().init()
     data = None
-    try:
-        req = urllib.request.Request(thumb_url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=6) as resp:
-            data = resp.read()
-    except Exception:
-        data = None
+    if thumb_url:
+        try:
+            req = urllib.request.Request(thumb_url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                data = resp.read()
+        except Exception:
+            data = None
     width, height = 372, 96
     frame = AppKit.NSScreen.mainScreen().visibleFrame()
     vert, horz = popup_corner(position)
@@ -1732,7 +1753,7 @@ def popup_main_mac(title, thumb_url, seconds, position="auto"):
             view.layer().setMasksToBounds_(True)
             content.addSubview_(view)
             text_x = 152
-    caption = AppKit.NSTextField.labelWithString_("Now playing")
+    caption = AppKit.NSTextField.labelWithString_(caption_text)
     caption.setFont_(AppKit.NSFont.systemFontOfSize_(11))
     caption.setTextColor_(AppKit.NSColor.lightGrayColor())
     caption.setFrame_(Foundation.NSMakeRect(text_x, 68, width - text_x - 36, 16))
@@ -1759,21 +1780,35 @@ def popup_main_mac(title, thumb_url, seconds, position="auto"):
     label.setTextColor_(AppKit.NSColor.whiteColor())
     label.setFrame_(Foundation.NSMakeRect(text_x, 12, width - text_x - 12, 54))
     content.addSubview_(label)
+    if action:
+        action_button = AppKit.NSButton.alloc().initWithFrame_(
+            Foundation.NSMakeRect(width - 96, 10, 84, 26)
+        )
+        action_button.setBezelStyle_(AppKit.NSBezelStyleRounded)
+        action_button.setTitle_(action)
+        action_button.setTarget_(closer)
+        action_button.setAction_("actionPopup:")
+        content.addSubview_(action_button)
     win.orderFrontRegardless()
     AppHelper.callLater(seconds, app.terminate_, None)
     app.run()
 
 
-def popup_main(title, thumb_url, seconds, position="auto"):
+POPUP_ACTION_CODE = 7
+
+
+def popup_main(title, thumb_url, seconds, position="auto", caption_text="Now playing", action=""):
     if sys.platform == "darwin":
-        popup_main_mac(title, thumb_url, seconds, position)
-        return
+        popup_main_mac(title, thumb_url, seconds, position, caption_text, action)
+        return 0
     import base64
     import io
     import tkinter as tk
 
     png = None
     try:
+        if not thumb_url:
+            raise ValueError("no thumbnail")
         from PIL import Image
 
         req = urllib.request.Request(thumb_url, headers={"User-Agent": USER_AGENT})
@@ -1806,7 +1841,7 @@ def popup_main(title, thumb_url, seconds, position="auto"):
         frame.photo = photo
     text = tk.Frame(frame, bg=bg)
     text.pack(side="left", fill="both", expand=True, padx=(0, 12), pady=10)
-    tk.Label(text, text="Now playing", bg=bg, fg=dim, font=("TkDefaultFont", 9), anchor="w").pack(fill="x")
+    tk.Label(text, text=caption_text, bg=bg, fg=dim, font=("TkDefaultFont", 9), anchor="w").pack(fill="x")
     tk.Label(
         text,
         text=title if len(title) <= 66 else title[:63] + "...",
@@ -1822,6 +1857,25 @@ def popup_main(title, thumb_url, seconds, position="auto"):
     close.bind("<Enter>", lambda e: close.configure(fg=fg))
     close.bind("<Leave>", lambda e: close.configure(fg=dim))
     close.bind("<Button-1>", lambda e: root.destroy())
+    outcome = {"code": 0}
+
+    def take_action(event=None):
+        outcome["code"] = POPUP_ACTION_CODE
+        root.destroy()
+
+    if action:
+        button = tk.Label(
+            frame,
+            text=action,
+            bg="#8ab4f8",
+            fg="#202124",
+            font=("TkDefaultFont", 10, "bold"),
+            padx=14,
+            pady=3,
+            cursor="hand2",
+        )
+        button.place(relx=1.0, rely=1.0, x=-12, y=-10, anchor="se")
+        button.bind("<Button-1>", take_action)
     root.update_idletasks()
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
     work = (0, 0, sw, sh)
@@ -1844,10 +1898,12 @@ def popup_main(title, thumb_url, seconds, position="auto"):
         root.deiconify()
     root.lift()
     root.update()
-    root.bind("<Button-1>", lambda e: root.destroy())
-    frame.bind("<Button-1>", lambda e: root.destroy())
+    if not action:
+        root.bind("<Button-1>", lambda e: root.destroy())
+        frame.bind("<Button-1>", lambda e: root.destroy())
     root.after(int(seconds * 1000), root.destroy)
     root.mainloop()
+    return outcome["code"]
 
 
 def ask_query_mac(initial, prompt, button, link=""):
@@ -3257,6 +3313,60 @@ class App:
         except Exception:
             log.exception("popup failed")
 
+    def show_update_popup(self, version):
+        if self.popup_proc is not None and self.popup_proc.poll() is None:
+            self.popup_proc.terminate()
+        cmd = self_cmd() + [
+            "--popup",
+            f"--text=Update available: {version}",
+            f"--caption={APP}",
+            "--action=Update",
+            "--seconds=60",
+            f"--position={self.store.data.get('popup_pos', 'auto')}",
+        ]
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=open(config_dir() / "popup.log", "a"),
+                **subprocess_flags(),
+            )
+        except Exception:
+            log.exception("update popup failed")
+            return
+        self.popup_proc = proc
+        threading.Thread(target=self.wait_update_popup, args=(proc,), daemon=True).start()
+
+    def wait_update_popup(self, proc):
+        if proc.wait() == POPUP_ACTION_CODE:
+            self.on_update()
+
+    def update_watch(self):
+        if self.ctl.stop_flag.wait(45):
+            return
+        while True:
+            try:
+                self.check_update_popup()
+            except Exception:
+                log.exception("update watch failed")
+            if self.ctl.stop_flag.wait(21600):
+                return
+
+    def check_update_popup(self):
+        if getattr(self, "upd_state", "") in ("checking", "downloading"):
+            return
+        commit, asset, version = fetch_latest_release()
+        if asset is None or not commit or commit == build_id():
+            return
+        data = self.store.data
+        if data.get("update_notified") == commit:
+            return
+        if not data.get("notifications", True):
+            return
+        data["update_notified"] = commit
+        self.store.save()
+        self.show_update_popup(version)
+
     def on_pin_icon(self, icon=None, item=None):
         self.store.data["pin_icon"] = not self.store.data.get("pin_icon", True)
         self.store.save()
@@ -3455,7 +3565,7 @@ class App:
     def run_update(self):
         self.set_update_state("checking")
         try:
-            commit, asset = fetch_latest_release()
+            commit, asset, version = fetch_latest_release()
         except Exception:
             log.exception("update check failed")
             self.set_update_state("failed", 8)
@@ -3561,6 +3671,8 @@ class App:
             self.media.start()
             icon.visible = True
             self.refresh()
+            if FROZEN:
+                threading.Thread(target=self.update_watch, daemon=True).start()
             if sys.platform == "win32":
                 threading.Thread(target=self.pin_icon_later, daemon=True).start()
             if getattr(self, "startup", False) and sys.platform == "win32":
@@ -4117,6 +4229,8 @@ def main():
     parser.add_argument("--button", default="Play")
     parser.add_argument("--link", default="")
     parser.add_argument("--thumb-url", default="")
+    parser.add_argument("--caption", default="Now playing")
+    parser.add_argument("--action", default="")
     parser.add_argument("--position", default="auto")
     parser.add_argument("--seconds", type=float, default=4.0)
     parser.add_argument("--selftest", metavar="QUERY")
@@ -4131,15 +4245,16 @@ def main():
     parser.add_argument("--remove-service", action="store_true")
     args = parser.parse_args()
     if args.version:
-        print(VERSION)
+        print(version_label(build_number()))
         return 0
     if args.dialog:
         dialog_main(args.text, args.prompt, args.button, args.out or None, args.link)
         return 0
     if args.popup:
         setup_tls()
-        popup_main(args.text, args.thumb_url, args.seconds, args.position)
-        return 0
+        return popup_main(
+            args.text, args.thumb_url, args.seconds, args.position, args.caption, args.action
+        ) or 0
     if args.discord_id:
         if not re.fullmatch(r"\d{17,20}", args.discord_id.strip()):
             print("that does not look like a Discord application ID")
