@@ -1668,10 +1668,17 @@ def popup_corner(position, work=None, screen=None):
 def popup_main_mac(title, thumb_url, seconds, position="auto"):
     import AppKit
     import Foundation
+    import objc
     from PyObjCTools import AppHelper
 
     app = AppKit.NSApplication.sharedApplication()
     app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
+
+    class Closer(Foundation.NSObject):
+        def closePopup_(self, sender):
+            app.terminate_(None)
+
+    closer = Closer.alloc().init()
     data = None
     try:
         req = urllib.request.Request(thumb_url, headers={"User-Agent": USER_AGENT})
@@ -1700,7 +1707,7 @@ def popup_main_mac(title, thumb_url, seconds, position="auto"):
     win.setOpaque_(False)
     win.setBackgroundColor_(AppKit.NSColor.clearColor())
     win.setHasShadow_(True)
-    win.setIgnoresMouseEvents_(True)
+    win.setIgnoresMouseEvents_(False)
     win.setReleasedWhenClosed_(False)
     content = win.contentView()
     content.setWantsLayer_(True)
@@ -1728,8 +1735,24 @@ def popup_main_mac(title, thumb_url, seconds, position="auto"):
     caption = AppKit.NSTextField.labelWithString_("Now playing")
     caption.setFont_(AppKit.NSFont.systemFontOfSize_(11))
     caption.setTextColor_(AppKit.NSColor.lightGrayColor())
-    caption.setFrame_(Foundation.NSMakeRect(text_x, 68, width - text_x - 12, 16))
+    caption.setFrame_(Foundation.NSMakeRect(text_x, 68, width - text_x - 36, 16))
     content.addSubview_(caption)
+    close_button = AppKit.NSButton.alloc().initWithFrame_(
+        Foundation.NSMakeRect(width - 28, height - 28, 20, 20)
+    )
+    close_button.setBordered_(False)
+    close_button.setAttributedTitle_(
+        Foundation.NSAttributedString.alloc().initWithString_attributes_(
+            "\u2715",
+            {
+                AppKit.NSForegroundColorAttributeName: AppKit.NSColor.lightGrayColor(),
+                AppKit.NSFontAttributeName: AppKit.NSFont.systemFontOfSize_(12),
+            },
+        )
+    )
+    close_button.setTarget_(closer)
+    close_button.setAction_("closePopup:")
+    content.addSubview_(close_button)
     shown = title if len(title) <= 66 else title[:63] + "..."
     label = AppKit.NSTextField.wrappingLabelWithString_(shown)
     label.setFont_(AppKit.NSFont.boldSystemFontOfSize_(13))
@@ -1794,6 +1817,11 @@ def popup_main(title, thumb_url, seconds, position="auto"):
         justify="left",
         wraplength=210 if png else 330,
     ).pack(fill="both", expand=True)
+    close = tk.Label(frame, text="\u2715", bg=bg, fg=dim, font=("TkDefaultFont", 11), cursor="hand2")
+    close.place(relx=1.0, x=-8, y=4, anchor="ne")
+    close.bind("<Enter>", lambda e: close.configure(fg=fg))
+    close.bind("<Leave>", lambda e: close.configure(fg=dim))
+    close.bind("<Button-1>", lambda e: root.destroy())
     root.update_idletasks()
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
     work = (0, 0, sw, sh)
