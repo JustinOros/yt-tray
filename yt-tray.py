@@ -438,14 +438,49 @@ def browser_candidates():
         ]
     out = []
     for name, path in table:
-        if name not in out and path.exists():
+        if name not in out and has_cookie_store(name, path):
             out.append(name)
     return out
+
+
+def has_cookie_store(name, path):
+    try:
+        if not path.exists():
+            return False
+        if name == "firefox":
+            return any(path.glob("*/cookies.sqlite"))
+        if name == "safari":
+            return True
+        return any(path.glob("*/Cookies")) or any(path.glob("*/Network/Cookies"))
+    except OSError:
+        return False
 
 
 def is_bot_error(text):
     text = (text or "").lower()
     return "not a bot" in text or "sign in to confirm" in text
+
+
+def is_cookie_error(text):
+    text = (text or "").lower()
+    return (
+        "cookies database" in text
+        or "cookie database" in text
+        or "failed to decrypt" in text
+        or "cookies from browser" in text
+    )
+
+
+def forget_browser(name):
+    if COOKIES["browser"] == name:
+        COOKIES["browser"] = ""
+    log.info("no longer using cookies from %s", name)
+    save = COOKIES["save"]
+    if save:
+        try:
+            save("")
+        except Exception:
+            log.exception("could not clear cookie browser")
 
 
 def adopt_browser(name):
@@ -498,8 +533,15 @@ def ytdlp_json(args, timeout=120):
     try:
         return run_ytdlp(args, timeout, browser)
     except YtdlpError as exc:
+        if browser and is_cookie_error(str(exc)):
+            forget_browser(browser)
+            browser = ""
+            try:
+                return run_ytdlp(args, timeout, "")
+            except YtdlpError as retry_exc:
+                exc = retry_exc
         if not is_bot_error(str(exc)) or "--cookies" in os.environ.get("YT_TRAY_YTDLP_ARGS", ""):
-            raise
+            raise exc
         first_error = exc
     with COOKIES["lock"]:
         current = COOKIES["browser"]
